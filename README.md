@@ -11,7 +11,7 @@ octet is a payload for a jailbroken PS5, built around two 8BitDo devices:
 
 Plugged into the console, each controller shows up to the system and to games as a **virtual DualSense**, up to four
 at once, next to your own DualSense. Beyond the 8BitDo devices, it also takes **wired XInput (Xbox 360)
-controllers**, the **Xbox 360 Wireless Receiver** (one controller or wheel) and a **Switch Pro Controller** on a USB
+controllers**, the **Xbox 360 Wireless Receiver** (up to four controllers or wheels) and a **Switch Pro Controller** on a USB
 cable.
 
 The console's own Bluetooth is never touched, so your DualSense stays paired. A **settings page**, opened from a
@@ -59,17 +59,18 @@ them for its own turbo and mapping settings.
 ### Xbox 360 Wireless Receiver
 
 The Xbox 360 Wireless Gaming Receiver for Windows (`045e:0719`) and its clones (`045e:02a9`, `045e:0291`). Plug it
-in, pair a controller with it (the receiver's button, then the controller's), switch the controller on: its first
-light comes on once octet has it.
+in, pair up to four controllers with it (the receiver's button, then each controller's), switch them on: each
+lights the quarter of its place on the receiver (1 to 4) once octet has it, and becomes a DualSense of its own.
 
 | Controller | Result |
 |---|---|
 | Xbox 360 Wireless Controller | ✅ all buttons, **vibration** in PS4 games, View + Menu as the touchpad |
 | Xbox 360 Wireless Racing Wheel | ✅ steering on the left stick, brake and gas on L2/R2, every button; vibration, no force feedback; PS5 and PS4 games, PSVR included (Driveclub VR) |
 
-Tested with a `045e:02a9` receiver (issue #10). Only the receiver's **first controller** is read, for now: a second
-one paired with the same receiver keeps blinking all four lights and does nothing. Plug the receiver straight into
-the console: through a Mayflash MAGIC-S Pro2 the wheel sends nothing (the adapter drops its reports).
+Tested with a `045e:02a9` receiver (issue #10), one controller at a time; several at once (2.2.0) is not
+tested yet. A receiver takes one of octet's four slots for each controller on
+it, none while it waits: four controllers on it fill them all. Plug the receiver straight into the console:
+through a Mayflash MAGIC-S Pro2 the wheel sends nothing (the adapter drops its reports).
 
 ### Vibration
 
@@ -227,7 +228,8 @@ not read, with its id and name: a controller in another mode (Switch, DS4) shows
   its own virtual DualSense. New devices are looked for every 100 ms. The console's own HID driver holds the
   interface but ignores the device. The internal Bluetooth chip (`ugen0.2`) is never touched.
 - `src/usbdesc.c` picks the interface from the USB descriptor: XInput (`ff/5d/01`) from any vendor first, then an
-  Xbox 360 Wireless Receiver's first controller (`ff/5d/81`), then a Switch Pro Controller (`057e:2009`), then an 8BitDo HID interface, never a keyboard. `src/map8bitdo.c` (8BitDo
+  Xbox 360 Wireless Receiver (`ff/5d/81`, one interface per controller), then a Switch Pro Controller (`057e:2009`),
+  then an 8BitDo HID interface, never a keyboard. `src/map8bitdo.c` (8BitDo
   DInput report 1), `src/mapxinput.c` (Xbox 360 report) and `src/mapswitch.c` (Switch Pro report 0x30) turn the
   reports into DualSense buttons.
 - A Switch Pro Controller gets the USB handshake (80 02, 80 03, 80 02, 80 04) and its subcommands (full reports,
@@ -237,6 +239,8 @@ not read, with its id and name: a controller in another mode (Switch, DS4) shows
 - XInput devices get what Windows sends first (the Microsoft OS string and the XUSB vendor request, then the LED):
   the USB Wireless Adapter 2 keeps XInput when its host answers like that. A boot keyboard or mouse beside the pad is
   detached from the console's driver.
+- An Xbox 360 Wireless Receiver stays open while plugged in, reading its four controller interfaces on one node; each
+  controller that joins (08 80) becomes a pad of its own and gets its light, each that leaves (08 00) ends its pad.
 - When a controller sleeps or switches off, the dongle or adapter enumerates again ("IDLE") and the open device ends.
 - `src/ps5_vpad.c` creates the virtual DualSense (`scePadVirtualDevice*`), finds its device id in the kernel log,
   gives it to a user (`sceMbusBindDeviceWithUserId`) and feeds it. It follows the kernel log while running: the

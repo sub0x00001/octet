@@ -56,38 +56,26 @@ struct usbpad {
     long rumble_at;                 /* ms: last rumble packet sent */
     switch_sticks swcal;            /* Switch Pro: stick centres and reach */
     unsigned char swcount;          /* Switch Pro: output packet number, 0..15 */
-    int present;                    /* 360 receiver: a controller is on it */
-    int led_pending;                /* 360 receiver: player 1's LED still to send */
+    struct x360rx *rx;              /* set: one controller of an Xbox 360 receiver (fd unused) */
+    int sub;                        /* which one, 0..3 */
 };
-
-/* Xbox 360 Wireless Receiver output, 12 bytes each, as Linux's xpad sends them:
- *   08 00 0f c0 ..          which controller is there? (answered 08 80 or 08 00)
- *   00 00 08 4n ..          LED pattern n: 6, player 1 on; until it comes the
- *                           controller blinks all four, though it is paired
- *   00 01 0f c0 00 L S ..   rumble, large and small motor */
-#define X360W_OUT 12
-static const unsigned char x360w_inquiry[X360W_OUT] = { 0x08, 0x00, 0x0F, 0xC0 };
-static const unsigned char x360w_led1[X360W_OUT] = { 0x00, 0x00, 0x08, 0x40 | 0x06 };
 
 static int dead_errno(int e)
 {
     return e == ENXIO || e == ENODEV || e == EIO || e == EBADF || e == ENOENT;
 }
 
-/* The interface to read, from the full configuration descriptor. */
-static int choose_interface(int fd, uint16_t vid, uint16_t pid, usbdesc_pick *p)
+/* The full configuration descriptor: its length, -1 if it could not be read. */
+static int read_config(int fd, unsigned char *cfg, int size)
 {
     struct usb_gen_descriptor gd;
-    unsigned char cfg[1024];
-    int len;
 
     memset(&gd, 0, sizeof gd);
     gd.ugd_data = cfg;
-    gd.ugd_maxlen = sizeof cfg;
+    gd.ugd_maxlen = (uint16_t)size;
     gd.ugd_config_index = 0xFF;
-    if (ioctl(fd, USB_GET_FULL_DESC, &gd) != 0) return USBPAD_NONE;
-    len = gd.ugd_actlen < (int)sizeof cfg ? gd.ugd_actlen : (int)sizeof cfg;
-    return usbdesc_choose(cfg, len, vid, pid, p);
+    if (ioctl(fd, USB_GET_FULL_DESC, &gd) != 0) return -1;
+    return gd.ugd_actlen < size ? gd.ugd_actlen : size;
 }
 
 /* Sends one interrupt OUT transfer and waits for it, a short while. */
@@ -183,6 +171,349 @@ static int start_read(usbpad *u, int i)
     if (ioctl(u->fd, USB_FS_START, &st) != 0) return dead_errno(errno) ? -1 : 0;
     u->busy[i] = 1;
     return 1;
+}
+
+/* ---- the Xbox 360 Wireless Receiver --------------------------------------
+ *
+ * Up to four controllers on one device node, one ff/5d/81 interface each
+ * (a ugen node opens only once, so they share its fd). The receiver stays
+ * open in here from the time it is plugged in, holding no slot; a controller
+ * joining it (08 80, or a first report) becomes a pad of its own, a usbpad
+ * with `rx` set, which usbpad_open hands out like any other. The controller
+ * leaving (08 00) ends that pad and frees its slot; the receiver waits on.
+ * Each controller gets the light of its place on the receiver, 1 to 4. */
+#define RX_MAX      4                           /* receivers at once */
+#define RX_SUBS     USBDESC_X360W_MAX
+#define RX_RD       N_RD                        /* reads kept pending per controller */
+#define RX_OUT(k)   (RX_SUBS * RX_RD + (k))     /* transfer index of controller k's OUT endpoint */
+#define RX_NEP      (RX_SUBS * RX_RD + RX_SUBS)
+
+typedef struct {
+    uint8_t ep_in, ep_out;              /* ep_out 0: none (no light, no rumble) */
+    uint16_t mps_in, mps_out;
+    int present;                        /* a controller is on it */
+    usbpad *pad;                        /* its pad, while one is out */
+    int left;                           /* it left while its pad was out: the pad's next poll ends it */
+    int fresh;                          /* st not yet taken by the pad */
+    pad_state st;
+    int inquiry, led;                   /* still to send */
+    unsigned char rumble[2], rumble_sent[2];
+    int rumble_pending;
+} rx_sub;
+
+struct x360rx {
+    int fd, bus, addr;
+    char path[24];
+    char name[64];
+    int nsub;
+    int gone;                           /* unplugged: freed once its last pad is closed */
+    long t_alive;
+    rx_sub sub[RX_SUBS];
+    struct usb_fs_endpoint ep[RX_NEP];
+    void *bufp[RX_NEP][1];
+    uint32_t lenp[RX_NEP][1];
+    unsigned char buf[RX_NEP][RD_MAX];
+    unsigned char busy[RX_NEP];
+};
+
+static struct x360rx *g_rx[RX_MAX];
+
+static int rx_start(struct x360rx *rx, int i, int len)
+{
+    struct usb_fs_start st;
+
+    rx->lenp[i][0] = (uint32_t)len;
+    rx->ep[i].nFrames = 1;
+    rx->ep[i].aFrames = 0;
+    rx->ep[i].status = 0;
+    memset(&st, 0, sizeof st);
+    st.ep_index = (uint8_t)i;
+    if (ioctl(rx->fd, USB_FS_START, &st) != 0) return dead_errno(errno) ? -1 : 0;
+    rx->busy[i] = 1;
+    return 1;
+}
+
+static int rx_has_pads(const struct x360rx *rx)
+{
+    int k;
+
+    for (k = 0; k < rx->nsub; k++)
+        if (rx->sub[k].pad) return 1;
+    return 0;
+}
+
+static void rx_free(struct x360rx *rx)
+{
+    struct usb_fs_uninit un;
+    int j;
+
+    for (j = 0; j < RX_MAX; j++)
+        if (g_rx[j] == rx) g_rx[j] = NULL;
+    if (rx->bus >= 0 && rx->bus < N_BUS && rx->addr >= 0 && rx->addr < N_ADDR) g_held[rx->bus][rx->addr] = 0;
+    memset(&un, 0, sizeof un);
+    ioctl(rx->fd, USB_FS_UNINIT, &un);
+    close(rx->fd);
+    free(rx);
+}
+
+static void rx_lost(struct x360rx *rx, const char *what)
+{
+    log_line("usb: %s: gone (%s errno %d)", rx->path, what, errno);
+    rx->gone = 1;
+}
+
+/* Sets the receiver up on u's open node: 1 if it now holds the fd. */
+static int rx_open(usbpad *u, uint16_t vid, uint16_t pid, const unsigned char *cfg, int clen)
+{
+    usbdesc_pick w[RX_SUBS];
+    struct usb_fs_init init;
+    struct x360rx *rx;
+    int slot, n, k, i;
+
+    n = usbdesc_x360w(cfg, clen, w);
+    for (slot = 0; slot < RX_MAX && g_rx[slot]; slot++)
+        ;
+    if (n == 0 || slot == RX_MAX || !(rx = calloc(1, sizeof *rx))) return 0;
+    rx->fd = u->fd;
+    rx->bus = u->bus;
+    rx->addr = u->addr;
+    snprintf(rx->path, sizeof rx->path, "%s", u->path);
+    snprintf(rx->name, sizeof rx->name, "%s", u->name);
+    rx->nsub = n;
+    for (i = 0; i < RX_NEP; i++) {
+        rx->bufp[i][0] = rx->buf[i];
+        rx->lenp[i][0] = RD_MAX;
+        rx->ep[i].ppBuffer = rx->bufp[i];
+        rx->ep[i].pLength = rx->lenp[i];
+        rx->ep[i].nFrames = 1;
+        rx->ep[i].flags = i >= RX_OUT(0) ? 0 : USB_FS_FLAG_SINGLE_SHORT_OK;
+    }
+    memset(&init, 0, sizeof init);
+    init.pEndpoints = rx->ep;
+    init.ep_index_max = RX_NEP;
+    if (ioctl(rx->fd, USB_FS_INIT, &init) != 0) {
+        log_line("usb: %s: init errno %d", rx->path, errno);
+        free(rx);
+        return 0;
+    }
+    for (k = 0; k < n; k++) {
+        rx_sub *s = &rx->sub[k];
+        struct usb_fs_open op;
+
+        s->ep_in = w[k].ep_in;
+        s->mps_in = w[k].mps_in && w[k].mps_in <= RD_MAX ? w[k].mps_in : RD_MAX;
+        for (i = k * RX_RD; i < (k + 1) * RX_RD; i++) {
+            memset(&op, 0, sizeof op);
+            op.ep_index = (uint8_t)i;
+            op.ep_no = s->ep_in;
+            op.max_bufsize = s->mps_in;
+            op.max_frames = 1;
+            if (ioctl(rx->fd, USB_FS_OPEN, &op) != 0) {
+                struct usb_fs_uninit un;
+                log_line("usb: %s: open endpoint %#x errno %d", rx->path, s->ep_in, errno);
+                memset(&un, 0, sizeof un);
+                ioctl(rx->fd, USB_FS_UNINIT, &un);
+                free(rx);
+                return 0;
+            }
+        }
+        if (w[k].ep_out) {
+            s->ep_out = w[k].ep_out;
+            s->mps_out = w[k].mps_out && w[k].mps_out <= RD_MAX ? w[k].mps_out : 32;
+            memset(&op, 0, sizeof op);
+            op.ep_index = (uint8_t)RX_OUT(k);
+            op.ep_no = s->ep_out;
+            op.max_bufsize = s->mps_out;
+            op.max_frames = 1;
+            if (ioctl(rx->fd, USB_FS_OPEN, &op) != 0) {
+                log_line("usb: %s: open endpoint %#x errno %d (controller %d: no light, no rumble)", rx->path,
+                         s->ep_out, errno, k + 1);
+                s->ep_out = 0;
+            }
+        }
+        /* A controller already on it said so before octet was there: asked
+         * again, the receiver answers 08 80 (or 08 00 if there is none). */
+        s->inquiry = s->ep_out != 0;
+    }
+    rx->t_alive = now_ms();
+    g_rx[slot] = rx;
+    g_held[rx->bus][rx->addr] = 1;
+    log_line("usb: %s %04x:%04x \"%s\", Xbox 360 receiver, %d controller(s): endpoints %#x %#x %#x %#x", rx->path,
+             vid, pid, rx->name, n, rx->sub[0].ep_in, n > 1 ? rx->sub[1].ep_in : 0, n > 2 ? rx->sub[2].ep_in : 0,
+             n > 3 ? rx->sub[3].ep_in : 0);
+    return 1;
+}
+
+static void rx_packet(struct x360rx *rx, int k, const unsigned char *r, int n)
+{
+    rx_sub *s = &rx->sub[k];
+    pad_state st;
+    int w = usbpad_parse_xinput_wireless(r, n, &st);
+
+    if (w == XW_NONE) return;
+    if (w == XW_LEFT) {
+        if (!s->present) return;
+        s->present = 0;
+        s->fresh = 0;
+        s->led = 0;
+        s->rumble_pending = 0;
+        if (s->pad) s->left = 1;
+        log_line("usb: %s: controller %d left the receiver", rx->path, k + 1);
+        return;
+    }
+    if (!s->present) {
+        s->present = 1;
+        s->led = s->ep_out != 0;
+        s->rumble_sent[0] = s->rumble_sent[1] = 0;
+        log_line("usb: %s: controller %d on the receiver", rx->path, k + 1);
+    }
+    if (w == XW_INPUT) {
+        s->st = st;
+        s->fresh = 1;
+    }
+}
+
+/* One packet to controller k, when its OUT endpoint is free: the inquiry,
+ * then its light, then rumble. */
+static void rx_flush(struct x360rx *rx, int k)
+{
+    rx_sub *s = &rx->sub[k];
+    int o = RX_OUT(k);
+
+    if (!s->ep_out || rx->busy[o]) return;
+    if (s->inquiry) usbpad_x360w_inquiry(rx->buf[o]);
+    else if (s->led) usbpad_x360w_led(k + 1, rx->buf[o]);
+    else if (s->rumble_pending && s->present) usbpad_x360w_rumble(s->rumble[0], s->rumble[1], rx->buf[o]);
+    else return;
+    if (rx_start(rx, o, X360W_OUT) <= 0) return;
+    if (s->inquiry) {
+        s->inquiry = 0;
+    } else if (s->led) {
+        s->led = 0;
+        log_line("usb: %s: controller %d: light set (player %d)", rx->path, k + 1, k + 1);
+    } else {
+        s->rumble_sent[0] = s->rumble[0];
+        s->rumble_sent[1] = s->rumble[1];
+        s->rumble_pending = 0;
+    }
+}
+
+/* Takes whatever came in, for every controller; sends what is waiting. */
+static void rx_pump(struct x360rx *rx)
+{
+    struct usb_fs_complete done;
+    long now = now_ms();
+    int i, k;
+
+    if (rx->gone) return;
+    for (k = 0; k < rx->nsub; k++)
+        for (i = k * RX_RD; i < (k + 1) * RX_RD; i++)
+            if (!rx->busy[i] && rx_start(rx, i, rx->sub[k].mps_in) < 0) {
+                rx_lost(rx, "start");
+                return;
+            }
+    for (;;) {
+        memset(&done, 0, sizeof done);
+        if (ioctl(rx->fd, USB_FS_COMPLETE, &done) != 0) {
+            if (errno != EBUSY && dead_errno(errno)) {
+                rx_lost(rx, "complete");
+                return;
+            }
+            break;
+        }
+        i = done.ep_index;
+        if (i >= RX_NEP) continue;
+        rx->busy[i] = 0;
+        if (i >= RX_OUT(0) || rx->ep[i].status || !rx->ep[i].aFrames) continue;
+        rx_packet(rx, i / RX_RD, rx->buf[i], (int)rx->lenp[i][0]);
+    }
+    for (k = 0; k < rx->nsub; k++) rx_flush(rx, k);
+    if (now - rx->t_alive >= T_ALIVE) {
+        struct usb_device_descriptor dd;
+        rx->t_alive = now;
+        if (access(rx->path, F_OK) != 0 || ioctl(rx->fd, USB_GET_DEVICE_DESC, &dd) != 0) rx_lost(rx, "check");
+    }
+}
+
+/* A controller on a receiver with no pad out yet, as a new pad. NULL if none.
+ * Receivers unplugged with no pad out are let go here. */
+static usbpad *rx_next_pad(void)
+{
+    int j, k;
+
+    for (j = 0; j < RX_MAX; j++) {
+        struct x360rx *rx = g_rx[j];
+        if (!rx) continue;
+        rx_pump(rx);
+        if (rx->gone) {
+            if (!rx_has_pads(rx)) rx_free(rx);
+            continue;
+        }
+        for (k = 0; k < rx->nsub; k++) {
+            rx_sub *s = &rx->sub[k];
+            usbpad *u;
+            if (!s->present || s->pad) continue;
+            if (!(u = calloc(1, sizeof *u))) return NULL;
+            u->fd = -1;
+            u->bus = u->addr = -1;
+            u->kind = USBPAD_XINPUT_WIRELESS;
+            u->rx = rx;
+            u->sub = k;
+            snprintf(u->path, sizeof u->path, "%s", rx->path);
+            /* the first keeps the receiver's name (and the settings kept under it) */
+            if (k == 0) snprintf(u->name, sizeof u->name, "%s", rx->name);
+            else snprintf(u->name, sizeof u->name, "%.56s #%d", rx->name, k + 1);
+            s->pad = u;
+            s->left = 0;
+            return u;
+        }
+    }
+    return NULL;
+}
+
+static int rx_pad_poll(usbpad *u, pad_state *st)
+{
+    struct x360rx *rx = u->rx;
+    rx_sub *s = &rx->sub[u->sub];
+
+    rx_pump(rx);
+    if (rx->gone || s->left) return -1;
+    if (!s->fresh) return 0;
+    *st = s->st;
+    s->fresh = 0;
+    if (!u->logged_first) {
+        u->logged_first = 1;
+        log_line("usb: %s: controller %d: first report", rx->path, u->sub + 1);
+    }
+    return 1;
+}
+
+static void rx_pad_close(usbpad *u)
+{
+    struct x360rx *rx = u->rx;
+    rx_sub *s = &rx->sub[u->sub];
+
+    s->pad = NULL;
+    s->left = 0;
+    free(u);
+    if (rx->gone && !rx_has_pads(rx)) rx_free(rx);
+}
+
+static void rx_rumble(struct x360rx *rx, int k, uint8_t large, uint8_t small)
+{
+    rx_sub *s = &rx->sub[k];
+
+    s->rumble[0] = large;
+    s->rumble[1] = small;
+    s->rumble_pending = large != s->rumble_sent[0] || small != s->rumble_sent[1];
+}
+
+void usbpad_let_go(void)
+{
+    int j;
+
+    for (j = 0; j < RX_MAX; j++)
+        if (g_rx[j] && !rx_has_pads(g_rx[j])) rx_free(g_rx[j]);
 }
 
 /* ---- the Switch Pro Controller's setup over USB --------------------------
@@ -292,6 +623,8 @@ static usbpad *try_node(int bus, int addr, int *not_pad)
     struct usb_device_info di;
     struct usb_fs_init init;
     usbdesc_pick pick;
+    unsigned char cfg[1024];
+    int clen;
     char maker[32] = "";
     const char *known;
     usbpad *u;
@@ -305,21 +638,14 @@ static usbpad *try_node(int bus, int addr, int *not_pad)
     u->fd = open(u->path, O_RDWR);
     if (u->fd < 0) goto fail;
     if (ioctl(u->fd, USB_GET_DEVICE_DESC, &dd) != 0) goto fail;
-    u->kind = choose_interface(u->fd, UGETW(dd.idVendor), UGETW(dd.idProduct), &pick);
+    clen = read_config(u->fd, cfg, sizeof cfg);
+    u->kind = clen < 0 ? USBPAD_NONE : usbdesc_choose(cfg, clen, UGETW(dd.idVendor), UGETW(dd.idProduct), &pick);
     if (u->kind == USBPAD_NONE) {
         char prod[48] = "";
         read_string(u->fd, dd.iProduct, prod, sizeof prod);
         snprintf(g_reject, sizeof g_reject, "%04x:%04x \"%s\"", UGETW(dd.idVendor), UGETW(dd.idProduct), prod);
         *not_pad = 1;
         goto fail;
-    }
-    u->ep_in = pick.ep_in;
-    u->mps = pick.mps_in;
-    if (u->mps == 0 || u->mps > RD_MAX) u->mps = RD_MAX;
-    if ((u->kind == USBPAD_XINPUT || u->kind == USBPAD_XINPUT_WIRELESS || u->kind == USBPAD_SWITCH) && pick.ep_out) {
-        u->ep_out = pick.ep_out;
-        u->mps_out = pick.mps_out ? pick.mps_out : 32;
-        if (u->mps_out > RD_MAX) u->mps_out = RD_MAX;
     }
 
     /* The product name: USB_GET_DEVICEINFO fails on the 8BitDo dongle, the
@@ -333,6 +659,27 @@ static usbpad *try_node(int bus, int addr, int *not_pad)
             snprintf(u->name, sizeof u->name, "%.60s", di.udi_product);
         else
             snprintf(u->name, sizeof u->name, "%s", UGETW(dd.idVendor) == VID_8BITDO ? "8BitDo" : "USB controller");
+    }
+
+    /* An Xbox 360 receiver stays open in here; its controllers become pads
+     * as they join (usbpad_open). */
+    if (u->kind == USBPAD_XINPUT_WIRELESS) {
+        if (rx_open(u, UGETW(dd.idVendor), UGETW(dd.idProduct), cfg, clen)) {
+            free(u);                                /* the receiver has its fd now */
+            return NULL;
+        }
+        snprintf(g_reject, sizeof g_reject, "%04x:%04x \"%s\" (receiver not set up)", UGETW(dd.idVendor),
+                 UGETW(dd.idProduct), u->name);
+        *not_pad = 1;
+        goto fail;
+    }
+    u->ep_in = pick.ep_in;
+    u->mps = pick.mps_in;
+    if (u->mps == 0 || u->mps > RD_MAX) u->mps = RD_MAX;
+    if ((u->kind == USBPAD_XINPUT || u->kind == USBPAD_SWITCH) && pick.ep_out) {
+        u->ep_out = pick.ep_out;
+        u->mps_out = pick.mps_out ? pick.mps_out : 32;
+        if (u->mps_out > RD_MAX) u->mps_out = RD_MAX;
     }
 
     for (i = 0; i <= N_RD; i++) {
@@ -395,11 +742,6 @@ static usbpad *try_node(int bus, int addr, int *not_pad)
         log_line("usb: %s: XInput LED %s", u->path,
                  !u->ep_out ? "not sent (no OUT endpoint)" : send_out(u, led, 3) ? "set" : "not acknowledged");
     }
-    /* A controller already on the receiver said so before octet was there:
-     * asked again, it answers 08 80 (or 08 00 if there is none). */
-    if (u->kind == USBPAD_XINPUT_WIRELESS)
-        log_line("usb: %s: receiver asked for its controller: %s", u->path,
-                 !u->ep_out ? "no OUT endpoint" : send_out(u, x360w_inquiry, X360W_OUT) ? "ok" : "not acknowledged");
     g_held[bus][addr] = 1;
     return u;
 
@@ -413,6 +755,9 @@ usbpad *usbpad_open(void)
 {
     long now = now_ms();
     int bus, addr, not_pad;
+    usbpad *rxpad;
+
+    if ((rxpad = rx_next_pad())) return rxpad;
 
     for (bus = 0; bus < N_BUS; bus++)
         for (addr = 2; addr < N_ADDR; addr++) {
@@ -482,13 +827,17 @@ static int start_out(usbpad *u, const unsigned char *data, int n)
 
 int usbpad_can_rumble(const usbpad *u)
 {
-    return u && (u->kind == USBPAD_XINPUT || u->kind == USBPAD_XINPUT_WIRELESS || u->kind == USBPAD_SWITCH) &&
-           u->ep_out;
+    if (u && u->rx) return u->rx->sub[u->sub].ep_out != 0;
+    return u && (u->kind == USBPAD_XINPUT || u->kind == USBPAD_SWITCH) && u->ep_out;
 }
 
 void usbpad_rumble(usbpad *u, uint8_t large, uint8_t small)
 {
     if (!usbpad_can_rumble(u)) return;
+    if (u->rx) {
+        rx_rumble(u->rx, u->sub, large, small);
+        return;
+    }
     u->rumble[0] = large;
     u->rumble[1] = small;
     u->rumble_pending = large != u->rumble_sent[0] || small != u->rumble_sent[1];
@@ -497,7 +846,6 @@ void usbpad_rumble(usbpad *u, uint8_t large, uint8_t small)
 /* Rumble, sent when the OUT endpoint is free; a newer value waiting replaces
  * an older one.
  *   XInput:     00 08 00 <large> <small> 00 00 00
- *   360 receiver: 00 01 0f c0 00 <large> <small> 00 00 00 00 00
  *   Switch Pro: report 0x10, packet number, 8 rumble bytes (mapswitch.c),
  *               sent again every 50 ms while on, as SDL does: the pad stops
  *               rumbling when it is not refreshed. */
@@ -517,13 +865,6 @@ static void rumble_flush(usbpad *u, long now)
         r[1] = u->swcount;
         switch_rumble_encode(u->rumble[0], u->rumble[1], r + 2);
         n = 64;
-    } else if (u->kind == USBPAD_XINPUT_WIRELESS) {
-        r[1] = 0x01;
-        r[2] = 0x0F;
-        r[3] = 0xC0;
-        r[5] = u->rumble[0];
-        r[6] = u->rumble[1];
-        n = X360W_OUT;
     } else {
         r[1] = 0x08;
         r[3] = u->rumble[0];
@@ -545,6 +886,7 @@ int usbpad_poll(usbpad *u, pad_state *st)
     int i, got = 0;
     long now = now_ms();
 
+    if (u->rx) return rx_pad_poll(u, st);
     for (i = 0; i < N_RD; i++)
         if (!u->busy[i] && start_read(u, i) < 0) {
             log_line("usb: %s: gone (start errno %d)", u->path, errno);
@@ -565,27 +907,6 @@ int usbpad_poll(usbpad *u, pad_state *st)
         if (i == EP_OUT) continue;
         if (u->ep[i].status) continue;              /* cancelled or stalled: read again */
         if (!u->ep[i].aFrames) continue;
-        if (u->kind == USBPAD_XINPUT_WIRELESS) {
-            int w = usbpad_parse_xinput_wireless(u->buf[i], (int)u->lenp[i][0], st);
-            if (w == XW_LEFT && u->present) {
-                /* Closed and opened again by the caller: the controller left,
-                 * the receiver waits for the next one. */
-                log_line("usb: %s: controller left the receiver", u->path);
-                return -1;
-            }
-            if ((w == XW_JOINED || w == XW_INPUT) && !u->present) {
-                u->present = 1;
-                u->led_pending = u->ep_out != 0;
-                log_line("usb: %s: controller on the receiver", u->path);
-            }
-            if (w != XW_INPUT) continue;
-            if (!u->logged_first) {
-                u->logged_first = 1;
-                log_line("usb: first controller report");
-            }
-            got = 1;
-            continue;
-        }
         if (u->kind == USBPAD_XINPUT ? usbpad_parse_xinput(u->buf[i], (int)u->lenp[i][0], st)
             : u->kind == USBPAD_SWITCH ? switch_parse(u->buf[i], (int)u->lenp[i][0], &u->swcal, st)
                                        : usbpad_parse_8bitdo(u->buf[i], (int)u->lenp[i][0], st)) {
@@ -595,10 +916,6 @@ int usbpad_poll(usbpad *u, pad_state *st)
             }
             got = 1;
         }
-    }
-    if (u->led_pending && !u->busy[EP_OUT] && start_out(u, x360w_led1, X360W_OUT)) {
-        u->led_pending = 0;
-        log_line("usb: %s: receiver LED set (player 1)", u->path);
     }
     rumble_flush(u, now);
     /* A re-enumeration does not always fail the pending reads at once.
@@ -619,6 +936,10 @@ void usbpad_close(usbpad *u)
     struct usb_fs_uninit un;
 
     if (!u) return;
+    if (u->rx) {
+        rx_pad_close(u);
+        return;
+    }
     if (u->bus >= 0 && u->bus < N_BUS && u->addr >= 0 && u->addr < N_ADDR) g_held[u->bus][u->addr] = 0;
     if (u->fd >= 0) {
         memset(&un, 0, sizeof un);

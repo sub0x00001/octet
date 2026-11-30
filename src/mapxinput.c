@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 /* XInput (Xbox 360 wired protocol), input report:
  *   [0] 00 (type) [1] 14 (length)
@@ -59,4 +60,34 @@ int usbpad_parse_xinput_wireless(const unsigned char *r, int n, pad_state *st)
     if (n < 18 || r[0] != 0x00 || r[1] != 0x01) return XW_NONE;
     parse_x360(r + 6, st);
     return XW_INPUT;
+}
+
+/* As Linux's xpad sends them:
+ *   08 00 0f c0 ..          which controller is there?
+ *   00 00 08 4n ..          LED pattern n: 6 to 9, player 1 to 4 on
+ *   00 01 0f c0 00 L S ..   rumble, large and small motor */
+void usbpad_x360w_inquiry(unsigned char p[X360W_OUT])
+{
+    memset(p, 0, X360W_OUT);
+    p[0] = 0x08;
+    p[2] = 0x0F;
+    p[3] = 0xC0;
+}
+
+void usbpad_x360w_led(int player, unsigned char p[X360W_OUT])
+{
+    if (player < 1 || player > 4) player = 1;
+    memset(p, 0, X360W_OUT);
+    p[2] = 0x08;
+    p[3] = (unsigned char)(0x40 | (0x05 + player));
+}
+
+void usbpad_x360w_rumble(uint8_t large, uint8_t small, unsigned char p[X360W_OUT])
+{
+    memset(p, 0, X360W_OUT);
+    p[1] = 0x01;
+    p[2] = 0x0F;
+    p[3] = 0xC0;
+    p[5] = large;
+    p[6] = small;
 }
