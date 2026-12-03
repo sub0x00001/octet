@@ -49,4 +49,16 @@ int usbpad_parse_xinput(const unsigned char *r, int n, pad_state *st);
 enum { XW_NONE = 0, XW_INPUT, XW_JOINED, XW_LEFT };
 int usbpad_parse_xinput_wireless(const unsigned char *r, int n, pad_state *st);
 
+/* What octet sends one controller of the receiver, X360W_OUT bytes each:
+ * which controller is there (answered 08 80 or 08 00), the light of player
+ * 1..4 (until it comes a paired controller blinks all four), rumble. */
+#define X360W_OUT 12
+void usbpad_x360w_inquiry(unsigned char p[X360W_OUT]);
+void usbpad_x360w_led(int player, unsigned char p[X360W_OUT]);
+void usbpad_x360w_rumble(uint8_t large, uint8_t small, unsigned char p[X360W_OUT]);
+
+/* Closes what is kept open between pads: the Xbox 360 receivers, whose
+ * controllers come and go as pads of their own. Every pad closed first. */
+void usbpad_let_go(void);
+
 #endif

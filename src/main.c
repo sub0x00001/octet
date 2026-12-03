@@ -276,6 +276,7 @@ static void release_all(void)
         memset(c, 0, sizeof *c);
         pad_state_reset(&c->st);
     }
+    usbpad_let_go();                    /* the Xbox 360 receivers, now that no pad is out */
 }
 
 /* Waits out rest mode. 1 when the console is working again, 0 if asked to

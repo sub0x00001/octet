@@ -76,6 +76,20 @@ static void test_choose(void)
     CHECK(p.ep_out == 0x01 && p.mps_out == 32, "360 receiver: out %#x/%u", p.ep_out, p.mps_out);
     CHECK(p.hide == 0, "360 receiver: hide %#x", (unsigned)p.hide);
 
+    /* all four of its controllers, in order */
+    {
+        usbdesc_pick w[USBDESC_X360W_MAX];
+        static const uint8_t in[] = { 0x81, 0x83, 0x85, 0x87 }, out[] = { 0x01, 0x03, 0x05, 0x07 };
+        int k, n = usbdesc_x360w(desc_360w, sizeof desc_360w, w);
+        CHECK(n == 4, "360 receiver: %d controllers, want 4", n);
+        for (k = 0; k < n && k < 4; k++)
+            CHECK(w[k].iface == 2 * k && w[k].ep_in == in[k] && w[k].ep_out == out[k] && w[k].mps_in == 32 &&
+                      w[k].mps_out == 32 && w[k].kind == USBPAD_XINPUT_WIRELESS,
+                  "360 receiver controller %d: iface %u in %#x out %#x", k, w[k].iface, w[k].ep_in, w[k].ep_out);
+        CHECK(usbdesc_x360w(desc_310a, sizeof desc_310a, w) == 0, "wired XInput taken as a receiver");
+        CHECK(usbdesc_x360w(desc_360w, 60, w) == 1, "truncated receiver: %d", usbdesc_x360w(desc_360w, 60, w));
+    }
+
     CHECK(usbdesc_choose(desc_310a, sizeof desc_310a, VID_8BITDO, 0, &p) == USBPAD_XINPUT, "310a: not XInput");
     CHECK(p.iface == 0 && p.ep_in == 0x84 && p.mps_in == 32, "310a: in %#x/%u iface %u", p.ep_in, p.mps_in, p.iface);
     CHECK(p.ep_out == 0x05 && p.mps_out == 32, "310a: out %#x/%u", p.ep_out, p.mps_out);
@@ -237,6 +251,28 @@ static void test_xinput_wireless(void)
     CHECK(usbpad_parse_xinput_wireless(r, 1, &st) == XW_NONE, "1 byte taken");
 }
 
+/* What octet sends the receiver, 12 bytes each (as Linux's xpad). */
+static void test_xinput_wireless_out(void)
+{
+    static const unsigned char inquiry[X360W_OUT] = { 0x08, 0x00, 0x0F, 0xC0 };
+    static const unsigned char led1[X360W_OUT] = { 0x00, 0x00, 0x08, 0x46 };
+    static const unsigned char led4[X360W_OUT] = { 0x00, 0x00, 0x08, 0x49 };
+    static const unsigned char rumble[X360W_OUT] = { 0x00, 0x01, 0x0F, 0xC0, 0x00, 200, 30 };
+    unsigned char p[X360W_OUT];
+
+    memset(p, 0xAA, sizeof p);
+    usbpad_x360w_inquiry(p);
+    CHECK(!memcmp(p, inquiry, sizeof p), "inquiry");
+    memset(p, 0xAA, sizeof p);
+    usbpad_x360w_led(1, p);
+    CHECK(!memcmp(p, led1, sizeof p), "LED of player 1: %02x", p[3]);
+    usbpad_x360w_led(4, p);
+    CHECK(!memcmp(p, led4, sizeof p), "LED of player 4: %02x", p[3]);
+    memset(p, 0xAA, sizeof p);
+    usbpad_x360w_rumble(200, 30, p);
+    CHECK(!memcmp(p, rumble, sizeof p), "rumble");
+}
+
 static void test_string(void)
 {
     /* string descriptor: length, type 3, UTF-16LE */
@@ -260,6 +296,7 @@ int main(void)
     test_names();
     test_xinput();
     test_xinput_wireless();
+    test_xinput_wireless_out();
     printf("%s (%d failure(s))\n", fails ? "FAILED" : "all passed", fails);
     return fails != 0;
 }

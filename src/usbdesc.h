@@ -36,6 +36,12 @@ typedef struct {
  * Each needs an interrupt IN endpoint. Returns the kind, USBPAD_NONE if none. */
 int usbdesc_choose(const unsigned char *cfg, int len, uint16_t vid, uint16_t pid, usbdesc_pick *out);
 
+/* Every controller of an Xbox 360 Wireless Receiver (ff/5d/81 interfaces with
+ * an interrupt IN endpoint), in descriptor order: the receiver's controllers
+ * 1 to 4. Returns how many, 0 if it is not a receiver. */
+#define USBDESC_X360W_MAX 4
+int usbdesc_x360w(const unsigned char *cfg, int len, usbdesc_pick out[USBDESC_X360W_MAX]);
+
 /* A string descriptor (UTF-16LE) as ASCII, '?' for anything else, trailing
  * spaces dropped, cut to fit `size`. 0 if it is not one or is blank. */
 int usbdesc_string(const unsigned char *d, int len, char *out, size_t size);

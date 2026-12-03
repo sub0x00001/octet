@@ -48,18 +48,18 @@ static int pick(const iface *ifs, int n, const iface *f, int kind, usbdesc_pick 
     return kind;
 }
 
-int usbdesc_choose(const unsigned char *cfg, int len, uint16_t vid, uint16_t pid, usbdesc_pick *out)
+/* The interfaces of a configuration descriptor, each with its first interrupt
+ * IN and OUT endpoints. At most `max`; returns how many. */
+static int parse(const unsigned char *cfg, int len, iface *ifs, int max)
 {
-    iface ifs[16];
-    int n = 0, off = 0, i;
+    int n = 0, off = 0;
 
-    memset(out, 0, sizeof *out);
     while (off + 2 <= len) {
         const unsigned char *d = cfg + off;
         int dl = d[0];
         if (dl < 2 || off + dl > len) break;
         if (d[1] == DT_INTERFACE && dl >= 9) {
-            if (n == (int)(sizeof ifs / sizeof ifs[0])) break;
+            if (n == max) break;
             memset(&ifs[n], 0, sizeof ifs[n]);
             ifs[n].num = d[2];
             ifs[n].cls = d[5];
@@ -79,7 +79,16 @@ int usbdesc_choose(const unsigned char *cfg, int len, uint16_t vid, uint16_t pid
         }
         off += dl;
     }
+    return n;
+}
 
+int usbdesc_choose(const unsigned char *cfg, int len, uint16_t vid, uint16_t pid, usbdesc_pick *out)
+{
+    iface ifs[16];
+    int n, i;
+
+    memset(out, 0, sizeof *out);
+    n = parse(cfg, len, ifs, (int)(sizeof ifs / sizeof ifs[0]));
     for (i = 0; i < n; i++)
         if (is_xinput(&ifs[i]) && ifs[i].ep_in) return pick(ifs, n, &ifs[i], USBPAD_XINPUT, out);
     for (i = 0; i < n; i++)
@@ -91,6 +100,21 @@ int usbdesc_choose(const unsigned char *cfg, int len, uint16_t vid, uint16_t pid
         for (i = 0; i < n; i++)
             if (is_pad_hid(&ifs[i]) && ifs[i].ep_in) return pick(ifs, n, &ifs[i], USBPAD_8BITDO, out);
     return USBPAD_NONE;
+}
+
+int usbdesc_x360w(const unsigned char *cfg, int len, usbdesc_pick out[USBDESC_X360W_MAX])
+{
+    iface ifs[16];
+    int n, i, k = 0;
+
+    n = parse(cfg, len, ifs, (int)(sizeof ifs / sizeof ifs[0]));
+    for (i = 0; i < n && k < USBDESC_X360W_MAX; i++)
+        if (is_xinput_wireless(&ifs[i]) && ifs[i].ep_in) {
+            memset(&out[k], 0, sizeof out[k]);
+            pick(ifs, n, &ifs[i], USBPAD_XINPUT_WIRELESS, &out[k]);
+            k++;
+        }
+    return k;
 }
 
 int usbdesc_string(const unsigned char *d, int len, char *out, size_t size)

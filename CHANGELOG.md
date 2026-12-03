@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.0
+- **Up to four controllers on one Xbox 360 Wireless Receiver** (issue #10): each controller paired with it becomes a
+  DualSense of its own, in a slot of its own, and lights the quarter of its place on the receiver (1 to 4). Until
+  now only the first was read and the others kept blinking. The receiver stays open while plugged in and takes no
+  slot for itself; a controller takes one when it joins and frees it when it leaves, so a wheel and three pads, or
+  pads beside an 8BitDo dongle, share the console's four. Its first controller keeps the receiver's name (and the
+  Nintendo layout setting kept under it); the others are named "... #2" to "#4". Built from the log of the 2.1.0 test
+  with four controllers; not tested on the hardware yet.
+
 ## 2.1.0
 - **Xbox 360 Wireless Receiver** (issue #10): the Microsoft receiver for Windows (`045e:0719`) and its clones
   (`045e:02a9`, `045e:0291`), with an Xbox 360 Wireless Controller or the Xbox 360 Wireless Racing Wheel on it. The
