@@ -1,24 +1,25 @@
 # octet
 
-**The 8BitDo Ultimate 2C and the 8BitDo USB Wireless Adapter 2 on a jailbroken PS5, as extra DualSense
-controllers.**
+**USB controller adapters, receivers and pads on a jailbroken PS5, as extra DualSense controllers.**
 
-octet is a payload for a jailbroken PS5, built around two 8BitDo devices:
+octet is a payload for a jailbroken PS5. Plug a controller adapter, a wireless receiver or a wired pad into the
+console, and each controller on it shows up to the system and to games as a **virtual DualSense**, up to four at
+once, next to your own DualSense:
 
-- the **8BitDo Ultimate 2C Wireless** on its 2.4G dongle (DInput and XInput modes, vibration in PS4 games);
 - the **8BitDo USB Wireless Adapter 2**, and through it almost **any Bluetooth controller** (DualSense, DualShock 4,
-  Xbox, Switch Pro, 8BitDo, GameSir...).
+  Xbox, Switch Pro, 8BitDo, GameSir...);
+- the **Xbox 360 Wireless Gaming Receiver**, with up to **four Xbox 360 controllers on one receiver**, the **Xbox
+  360 Wireless Racing Wheel** included;
+- the **8BitDo Ultimate 2C Wireless** on its 2.4G dongle (DInput and XInput modes);
+- **wired XInput (Xbox 360) controllers** and the **Switch Pro Controller** on a USB cable.
 
-Plugged into the console, each controller shows up to the system and to games as a **virtual DualSense**, up to four
-at once, next to your own DualSense. Beyond the 8BitDo devices, it also takes **wired XInput (Xbox 360)
-controllers**, the **Xbox 360 Wireless Receiver** (up to four controllers or wheels) and a **Switch Pro Controller** on a USB
-cable.
-
-The console's own Bluetooth is never touched, so your DualSense stays paired. A **settings page**, opened from a
-phone or a computer, shows each controller live and lets you fix controllers with the Nintendo button layout.
+Adapters, receivers and pads can be mixed: say a receiver with two controllers and an adapter with a third. Vibration
+works in PS4 games. The console's own Bluetooth is never touched, so your DualSense stays paired. A **settings
+page**, opened from a phone or a computer, shows each controller live and lets you fix controllers with the Nintendo
+button layout.
 
 octet was called **padbridge** up to 1.3.1 and **pad2c** up to 1.1.0; see [Upgrading from padbridge or
-pad2c](#upgrading-from-padbridge-or-pad2c). octet is not affiliated with 8BitDo or Sony.
+pad2c](#upgrading-from-padbridge-or-pad2c). octet is not affiliated with 8BitDo, Microsoft or Sony.
 
 <p align="center">
   <img src="docs/images/settings-page.png" width="70%" alt="The octet settings page: the Ultimate 2C waiting on its dongle, and a controller connected through the USB Wireless Adapter 2 with the Nintendo layout on">
@@ -28,7 +29,21 @@ Adapter 2 with the Nintendo layout on.</em></p>
 
 ## Compatibility
 
-Everything below was tested on a **PS5 Slim (CFI-2114), firmware 13.60**.
+Everything below was tested on firmware **13.60**.
+
+### At a glance
+
+| Plugged into the console | Controllers on it | Vibration (PS4 games) | Status |
+|---|---|---|---|
+| [8BitDo USB Wireless Adapter 2](#through-the-8bitdo-usb-wireless-adapter-2) | 1 Bluetooth controller | ✅ PlayStation pads (XInput), Switch-type pads (Switch mode) | ✅ tested |
+| [Xbox 360 Wireless Gaming Receiver](#xbox-360-wireless-receiver) (Microsoft or clone) | up to **4** Xbox 360 controllers or Racing Wheels | ✅ | ✅ tested with 4 at once |
+| [8BitDo Ultimate 2C 2.4G dongle](#8bitdo-ultimate-2c-wireless-on-its-own-dongle) | 1 | ✅ in XInput mode | ✅ tested |
+| Wired Xbox 360 / XInput controller | 1 | ✅ | ✅ tested (the 2C on its cable) |
+| Switch Pro Controller on its cable | 1 | ✅ HD Rumble | ✅ tested |
+| Mayflash MAGIC-S Pro2 (XInput) | 1 pad | as wired XInput | reported working with an Xbox 360 pad; not with the Racing Wheel (the adapter drops its reports) |
+
+octet drives four controllers in all, whatever they come through: each controller takes a slot when it connects and
+frees it when it leaves. An adapter or receiver with no controller on it takes none.
 
 ### Through the 8BitDo USB Wireless Adapter 2
 
@@ -67,10 +82,10 @@ lights the quarter of its place on the receiver (1 to 4) once octet has it, and 
 | Xbox 360 Wireless Controller | ✅ all buttons, **vibration** in PS4 games, View + Menu as the touchpad |
 | Xbox 360 Wireless Racing Wheel | ✅ steering on the left stick, brake and gas on L2/R2, every button; vibration, no force feedback; PS5 and PS4 games, PSVR included (Driveclub VR) |
 
-Tested with a `045e:02a9` receiver (issue #10), one controller at a time; several at once (2.2.0) is not
-tested yet. A receiver takes one of octet's four slots for each controller on
-it, none while it waits: four controllers on it fill them all. Plug the receiver straight into the console:
-through a Mayflash MAGIC-S Pro2 the wheel sends nothing (the adapter drops its reports).
+Tested with a `045e:02a9` clone receiver (issue #10): **four controllers at once** (three pads and the Racing Wheel)
+in Screamer's local multiplayer, each driving its own car, and the wheel alone in PS5 and PS4 games. Four
+controllers on one receiver use all four of octet's slots. Plug the receiver straight into the console: through a
+Mayflash MAGIC-S Pro2 the wheel sends nothing (the adapter drops its reports).
 
 ### Vibration
 
@@ -94,7 +109,7 @@ Vibration in PS5 games, light bar, motion sensors, audio.
 
 ## Install
 
-1. Plug the dongle, the adapter or the controller's cable into a USB port of the PS5.
+1. Plug the adapter, the receiver, the dongle or the controller's cable into a USB port of the PS5.
 2. Send `octet-<version>.elf` to your payload loader (elfldr listens on port 9021), or add it to Payload
    Manager and to its autoload list, so that it starts with the console.
 3. A notification says it is running, with the address of the settings page.
@@ -204,6 +219,14 @@ The probe is now `octet-probe.elf` and writes `/data/octet/probe.log`; notificat
 GitHub repository moved too; the old address redirects to the new one.
 
 ## FAQ
+
+**Which adapter should I get?** For Bluetooth controllers (DualSense, DualShock 4, Xbox One / Series, Switch Pro,
+8BitDo, GameSir...), the **8BitDo USB Wireless Adapter 2**: one controller per adapter. For Xbox 360 wireless
+controllers or the Racing Wheel, an **Xbox 360 Wireless Gaming Receiver**, Microsoft's (`045e:0719`) or a clone
+(`045e:02a9`, tested): up to four controllers on one receiver. You can plug in several and mix them.
+
+**How many controllers at once?** Four, on top of your own DualSense, through any mix of adapters, receivers and
+cables.
 
 **Can I use a non-Sony controller on a PS5?** Not on a stock PS5: it only accepts its own and a few licensed
 controllers. On a jailbroken PS5, octet makes them appear as DualSense controllers.

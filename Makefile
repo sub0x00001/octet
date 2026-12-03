@@ -1,4 +1,4 @@
-# octet: the 8BitDo Ultimate 2C and USB Wireless Adapter 2 as DualSense pads on a jailbroken PS5.
+# octet: USB controller adapters, receivers and pads as DualSense pads on a jailbroken PS5.
 #
 #   make test       the mapping test, on this machine
 #   make            the payloads into dist/ (needs PS5_PAYLOAD_SDK)
