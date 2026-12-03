@@ -6,8 +6,11 @@
   now only the first was read and the others kept blinking. The receiver stays open while plugged in and takes no
   slot for itself; a controller takes one when it joins and frees it when it leaves, so a wheel and three pads, or
   pads beside an 8BitDo dongle, share the console's four. Its first controller keeps the receiver's name (and the
-  Nintendo layout setting kept under it); the others are named "... #2" to "#4". Built from the log of the 2.1.0 test
-  with four controllers; not tested on the hardware yet.
+  Nintendo layout setting kept under it); the others are named "... #2" to "#4". Tested by the reporter of issue #10
+  with four controllers on a `045e:02a9` receiver (three pads and the Racing Wheel as player 1): every light solid,
+  each controller driving its own car in Screamer's local multiplayer, no input crossing over.
+- README: led by compatibility (adapters, receivers and USB pads) rather than by the two 8BitDo devices, with an
+  "At a glance" table and FAQ entries on which adapter to get and how many controllers at once.
 
 ## 2.1.0
 - **Xbox 360 Wireless Receiver** (issue #10): the Microsoft receiver for Windows (`045e:0719`) and its clones
