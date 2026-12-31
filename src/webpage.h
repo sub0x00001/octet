@@ -34,7 +34,7 @@ static const char WEB_PAGE[] =
 "<header><h1>octet by Sub</h1><small id=st>connecting...</small></header>"
 "<main id=m><div class=empty>No controller yet.</div></main>"
 "<footer>Settings are kept on the console in /data/octet/config.</footer>"
-"<script>"
+"<p style='text-align:center'><a style='color:inherit' href='/tune'>Vibration in PS5 games (experimental)</a></p><script>"
 "var B=[['Cross',0x4000],['Circle',0x2000],['Square',0x8000],['Triangle',0x1000],['L1',0x400],['R1',0x800],"
 "['L2',0x100],['R2',0x200],['L3',2],['R3',4],['Create',1],['Options',8],['PS',0x10000],['Touchpad',0x100000],"
 "['Up',0x10],['Down',0x40],['Left',0x80],['Right',0x20]];"

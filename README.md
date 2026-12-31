@@ -100,12 +100,18 @@ sends it on:
 | Through the USB Wireless Adapter 2, Switch-type controllers (GameSir G8 tested, Switch Pro, Joy-Con) | with the adapter in its **Switch mode** (tested) |
 | Through the USB Wireless Adapter 2, PlayStation controllers (DualSense tested) | in XInput mode |
 
-**PS5 games do not rumble**: they send DualSense haptics, and the console turns even their classic rumble requests
+**PS5 games do not rumble** unless the option below is on: they send DualSense haptics, and the console turns even their classic rumble requests
 into haptic audio before the virtual DualSense sees them. Controllers in DInput mode do not rumble either.
+
+**PS5 games, experimental:** octet can read those haptics from the console's audio daemon (it only reads) and turn them
+into rumble. It is **off by default**: turn it on at `http://<console IP>:8090/tune`, which also has its strength, feel and
+test patterns. Tested on firmware **14.40** only, with one game and an 8BitDo Ultimate 3C+; on a firmware that lays its
+memory out differently it stays silent. Rumble motors follow the strength and timing of the haptics, not their fine
+texture. Adaptive-trigger effects become vibration too (not yet seen in a game).
 
 ### Not yet
 
-Vibration in PS5 games, light bar, motion sensors, audio.
+Light bar, motion sensors, audio.
 
 ## Install
 
@@ -205,6 +211,7 @@ All in `/data/octet/` on the console:
 | `octet.log` | the log |
 | `stop` | create it to stop octet (in rest mode it lets the controllers go and waits; it picks them up again when the console wakes) |
 | `owner`, `owner.1`... | the user the controller in each slot was last given to (delete to forget) |
+| `haptics.cfg` | the choices made on `/tune` |
 | `config` | the settings page's choices (`swap <controller name>` for Nintendo layout) |
 | `bind_user` | optional: `main`, `other` or a hexadecimal user id, to give controllers to that user at once |
 
@@ -259,6 +266,12 @@ not read, with its id and name: a controller in another mode (Switch, DS4) shows
   vibration, player light) at connection; without them it keeps enumerating again. Its rumble is HD Rumble, encoded
   as SDL does and sent again every 50 ms while on.
 - Rumble: `scePadVirtualDeviceGetRemoteSetting` is read every 16 ms per virtual pad (motors at [3] and [4]).
+- PS5 haptics (`src/haptics.c`, `src/hapticmap.c`): `orbis_audiod` keeps `0x20000`-byte rings that start with their size and
+  write position. The haptic one holds 528-byte blocks, one every 5.33 ms: four device ids (the virtual pads', `-1` for
+  none), then 32 floats for each, of which 16 are samples. octet finds the ring by that layout, not by an address, and
+  reads it with `mdbg_copyout` from the main loop: that call changes the process's credentials for a moment, as
+  `ps5_vpad.c` does, so it must not run on another thread. The idea of reading the haptics there is from
+  [cemitoc's OmniPad CE fork](https://github.com/cemitoc/OmniPad-CE) (GPL-3.0), as are the trigger effects' modes.
 - XInput devices get what Windows sends first (the Microsoft OS string and the XUSB vendor request, then the LED):
   the USB Wireless Adapter 2 keeps XInput when its host answers like that. A boot keyboard or mouse beside the pad is
   detached from the console's driver.

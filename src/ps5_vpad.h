@@ -52,6 +52,7 @@ int32_t vpad_remote_setting(int slot, uint8_t *buf, size_t size);
 
 /* octet: the user the slot's live pad is given to, -1 if none (or not known). */
 int32_t vpad_user(int slot);
+uint32_t vpad_device(int slot);         /* the console's id for the pad, 0 if none */
 int     vpad_user_name(int32_t user, char *out, size_t size);   /* 0 if unknown */
 
 /* octet: closes the kernel log, held open while running. */

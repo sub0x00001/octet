@@ -578,6 +578,11 @@ int32_t vpad_remote_setting(int slot, uint8_t *buf, size_t size)
     return scePadVirtualDeviceGetRemoteSetting(g_slot[slot].handle, buf);
 }
 
+uint32_t vpad_device(int slot)
+{
+    return vpad_live(slot) ? (uint32_t)g_slot[slot].dev : 0;
+}
+
 int32_t vpad_user(int slot)
 {
     if (slot < 0 || slot >= HOST_MAX_PADS || g_slot[slot].st != VP_READY) return -1;

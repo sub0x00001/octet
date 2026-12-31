@@ -21,15 +21,21 @@ test:
 	./build/test_combo
 	cc -std=c11 -Wall -Wextra -Werror -Isrc -o build/test_switch src/mapswitch.c src/usbdesc.c tests/test_switch.c
 	./build/test_switch
+	cc -std=c11 -Wall -Wextra -Werror -Isrc -o build/test_haptics src/hapticmap.c tests/test_haptics.c -lm
+	./build/test_haptics
+	cc -std=c11 -Wall -Wextra -Werror -Isrc -o build/test_trigfx src/trigfx.c tests/test_trigfx.c
+	./build/test_trigfx
+	cc -std=gnu11 -Wall -Wextra -Werror -Itests/ps5stub -Isrc -o build/test_rings src/haptics.c src/hapticmap.c tests/test_rings.c -lm
+	./build/test_rings
 
 ifdef PS5_PAYLOAD_SDK
 include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 endif
 
-CFLAGS := -std=gnu11 -Wall -Wextra -O2 -Isrc
+CFLAGS := -std=gnu11 -Wall -Wextra -O2 -fno-math-errno -Isrc
 LDLIBS := -lScePad -lSceUserService -ldl
 
-SRCS := src/main.c src/usbpad.c src/usbdesc.c src/map8bitdo.c src/mapxinput.c src/mapswitch.c src/config.c src/combo.c src/web.c src/ps5_vpad.c src/ps5_power.c src/lock.c src/log.c src/util.c
+SRCS := src/main.c src/usbpad.c src/usbdesc.c src/map8bitdo.c src/mapxinput.c src/mapswitch.c src/config.c src/combo.c src/haptics.c src/hapticmap.c src/trigfx.c src/web.c src/ps5_vpad.c src/ps5_power.c src/lock.c src/log.c src/util.c
 
 dist/octet-$(VERSION).elf: $(SRCS) $(wildcard src/*.h)
 	@mkdir -p dist

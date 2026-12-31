@@ -54,6 +54,7 @@ struct usbpad {
     unsigned char rumble[2], rumble_sent[2];    /* large, small motor: wanted, last sent */
     int rumble_pending;
     long rumble_at;                 /* ms: last rumble packet sent */
+    int off_left;                   /* times "off" is still said again: a lost one leaves the motors on */
     switch_sticks swcal;            /* Switch Pro: stick centres and reach */
     unsigned char swcount;          /* Switch Pro: output packet number, 0..15 */
     struct x360rx *rx;              /* set: one controller of an Xbox 360 receiver (fd unused) */
@@ -858,6 +859,10 @@ static void rumble_flush(usbpad *u, long now)
 
     if (u->kind == USBPAD_SWITCH && (u->rumble_sent[0] || u->rumble_sent[1]) && now - u->rumble_at >= T_SWITCH_RUMBLE)
         u->rumble_pending = 1;
+    if (u->off_left && !u->rumble_pending && now - u->rumble_at >= 150) {
+        u->off_left--;
+        u->rumble_pending = 1;
+    }
     if (!u->rumble_pending || u->busy[EP_OUT]) return;
     memset(r, 0, sizeof r);
     if (u->kind == USBPAD_SWITCH) {
@@ -874,6 +879,7 @@ static void rumble_flush(usbpad *u, long now)
     if (start_out(u, r, n)) {
         if (u->kind == USBPAD_SWITCH) u->swcount = (unsigned char)((u->swcount + 1) & 0x0F);
         u->rumble_at = now;
+        if (u->rumble[0] || u->rumble[1]) u->off_left = 3;
         u->rumble_sent[0] = u->rumble[0];
         u->rumble_sent[1] = u->rumble[1];
         u->rumble_pending = 0;

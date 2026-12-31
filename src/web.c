@@ -149,10 +149,12 @@ static int query_int(const char *path, const char *key)
     return -1;
 }
 
+int (*web_extra)(const char *method, const char *path, char *out, int size);
+
 static void handle(int fd, char *req, const web_pad *pads, int n, void (*set_swap)(int slot, int on))
 {
     char method[8], path[256];
-    static char json[4096];
+    static char json[8192];
 
     if (sscanf(req, "%7s %255s", method, path) != 2) {
         respond(fd, "400 Bad Request", "text/plain", "bad request\n", 12);
@@ -171,6 +173,8 @@ static void handle(int fd, char *req, const web_pad *pads, int n, void (*set_swa
         }
         set_swap(slot, on);
         respond(fd, "200 OK", "application/json", "{\"ok\":true}", 11);
+    } else if (web_extra && web_extra(method, path, json, sizeof json) > 0) {
+        respond(fd, "200 OK", json[0] == '<' ? "text/html; charset=utf-8" : "application/json", json, (int)strlen(json));
     } else {
         respond(fd, "404 Not Found", "text/plain", "not found\n", 10);
     }

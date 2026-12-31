@@ -20,6 +20,7 @@
  * Up to 1.3.1 this was padbridge, in /data/padbridge, and up to 1.1.0 pad2c,
  * in /data/pad2c: moved here on the first start.
  */
+#include "haptics.h"
 #include "host.h"
 #include "lock.h"
 #include "log.h"
@@ -27,6 +28,7 @@
 #include "combo.h"
 #include "config.h"
 #include "ps5_vpad.h"
+#include "trigfx.h"
 #include "usbpad.h"
 #include "util.h"
 #include "version.h"
@@ -73,8 +75,13 @@ typedef struct {
     int xinput;                 /* View + Menu as the touchpad (combo.h) */
     combo combo;
     pad_state sent;             /* what the virtual pad was last given */
+    unsigned char remote[256];  /* what the console last asked */
+    long drive_at;              /* ms: motors last set */
     long remote_at;             /* ms: rumble last read */
     int rumbling;
+    trigfx tl, tr;              /* the triggers' effects, as vibration */
+    unsigned char fx[2 * TRIGFX_LEN];
+    int fx_logged;
     char user[40];              /* the console user's name, for the settings page */
     long user_at;               /* ms: when it was last looked up */
 } ctl;
@@ -85,20 +92,39 @@ static ctl g_ctl[HOST_MAX_PADS];
  * (games pulse rumble for tens of milliseconds). It is kept as a DualShock 4
  * output report: [3] large motor, [4] small motor. PS4 games fill them; PS5
  * games turn rumble into DualSense haptics inside the system and leave them
- * at 0. Logged when a pad's rumble starts and stops. */
+ * at 0: haptics.h has those, every haptics_rate ms. Logged when a pad's rumble starts and stops. */
 #define T_REMOTE 16
 
 static void remote_poll(int slot, long now)
 {
     ctl *c = &g_ctl[slot];
-    unsigned char buf[256];
+    unsigned char *buf = c->remote;
+    uint8_t large, small, l, s;
     int on;
 
-    if (!c->vpad_made || now - c->remote_at < T_REMOTE) return;
-    c->remote_at = now;
-    if (vpad_remote_setting(slot, buf, sizeof buf) != 0) return;
-    usbpad_rumble(c->pad, buf[3], buf[4]);
-    on = buf[3] || buf[4];
+    if (!c->vpad_made || now - c->drive_at < haptics_rate) return;
+    c->drive_at = now;
+    if (now - c->remote_at >= T_REMOTE) {
+        c->remote_at = now;
+        if (vpad_remote_setting(slot, buf, sizeof c->remote) != 0) memset(buf, 0, sizeof c->remote);
+    }
+    /* [10] L2's effect, [21] R2's */
+    if (memcmp(c->fx, buf + 10, sizeof c->fx) != 0) {
+        memcpy(c->fx, buf + 10, sizeof c->fx);
+        if (c->fx_logged < 60) {
+            char hex[2 * sizeof c->fx + 1];
+            size_t k;
+            for (k = 0; k < sizeof c->fx; k++) snprintf(hex + 2 * k, 3, "%02x", c->fx[k]);
+            log_line("slot %d: trigger effects L2 %.22s R2 %s (mask %02x)", slot, hex, hex + 22, buf[9]);
+            c->fx_logged++;
+        }
+    }
+    haptics_get(now, slot, vpad_device(slot), trigfx_level(&c->tl, c->fx, c->st.l2, now),
+                trigfx_level(&c->tr, c->fx + TRIGFX_LEN, c->st.r2, now), &large, &small);      /* PS5 games */
+    l = large > buf[3] ? large : buf[3];
+    s = small > buf[4] ? small : buf[4];
+    usbpad_rumble(c->pad, l, s);
+    on = buf[3] || buf[4];              /* not the haptics: they come and go all the time */
     if (on != c->rumbling) {
         c->rumbling = on;
         log_line("slot %d: rumble %s%s", slot, on ? "on" : "off",
@@ -328,6 +354,8 @@ int main(void)
         return 1;
     }
     config_load(CONFIG_PATH);
+    haptics_load(STATE_DIR "/haptics.cfg");
+    web_extra = haptics_web;
     {
         char ip[32];
         if (web_start(WEB_PORT) && web_local_ip(ip, sizeof ip))
@@ -356,6 +384,12 @@ int main(void)
                 }
                 break;
             }
+        }
+        {
+            int wanted = 0;
+            for (i = 0; i < HOST_MAX_PADS; i++)
+                if (g_ctl[i].pad && g_ctl[i].vpad_made && usbpad_can_rumble(g_ctl[i].pad)) wanted = 1;
+            haptics_poll(now, wanted);
         }
         for (i = 0; i < HOST_MAX_PADS; i++)
             if (g_ctl[i].pad) {

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+- **Vibration in PS5 games** (experimental, off by default): octet can read the DualSense haptics the console plays for
+  its virtual pads and drive a controller's rumble motors with them. Turn it on at `http://<console IP>:8090/tune`,
+  where its strength and feel can also be set and tried. Found and tested on firmware **14.40** only, with one PS5 game
+  and an 8BitDo Ultimate 3C+ on its dongle; where the console's memory looks different it finds nothing and stays
+  silent. Rumble motors cannot play the DualSense's waveform: strength, timing and beats come through, fine texture
+  only in part.
+- With it on, adaptive-trigger effects are felt as vibration. The settings are read; no game's effect has been seen yet.
+- Rumble "off" is sent again three times: a lost packet no longer leaves the motors running.
+
 ## 2.2.0
 - **Up to four controllers on one Xbox 360 Wireless Receiver** (issue #10): each controller paired with it becomes a
   DualSense of its own, in a slot of its own, and lights the quarter of its place on the receiver (1 to 4). Until

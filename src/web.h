@@ -26,6 +26,9 @@ typedef struct {
     pad_state st;
 } web_pad;
 
+/* More of the API, tried before the 404: the length of the JSON put in out, 0 if not its path. */
+extern int (*web_extra)(const char *method, const char *path, char *out, int size);
+
 int  web_start(int port);       /* 0 if it cannot listen (logged) */
 void web_poll(const web_pad *pads, int n, void (*set_swap)(int slot, int on));
 void web_stop(void);
